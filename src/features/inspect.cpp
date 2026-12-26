@@ -24,6 +24,24 @@ static bool Field(const Target& t, Addr addr, const char* label, T& out) {
   return true;
 }
 
+namespace {
+
+// Ángulo float: se imprime tal cual y se avisa si no es finito o sale de [lo, hi].
+bool DumpAngle(const Target& t, Addr obj, std::int64_t off, const char* label,
+               const char* rangeHint, double lo, double hi, int precision) {
+  const Addr addr = obj + off;
+  float raw = 0;
+  if (!Field(t, addr, label, raw)) return false;
+  const double v = static_cast<double>(raw);
+  const bool sane = std::isfinite(v) && v >= lo && v <= hi;
+  std::printf("    %-8s @ %s = %.*f", label, H(t, addr).c_str(), precision, v);
+  if (!sane) std::printf("   [!] fuera de rango típico %s: ¿offset/versión incorrectos?", rangeHint);
+  std::printf("\n");
+  return sane;
+}
+
+}  // namespace
+
 bool DumpPlayer(const Target& t, Addr obj, const Config& c) {
   bool ok = true;
 
@@ -31,6 +49,7 @@ bool DumpPlayer(const Target& t, Addr obj, const Config& c) {
   if (Field(t, obj + c.offHealth, "health", health)) {
     std::printf("    health   @ %s = %d%s\n", H(t, obj + c.offHealth).c_str(), health,
                 (health < -200 || health > 1000) ? "   [!] valor atípico: ¿offset/versión incorrectos?" : "");
+    std::printf("    %-8s @ %s = %s\n", "alive", H(t, obj + c.offHealth).c_str(), health > 0 ? "yes" : "no");
   } else ok = false;
 
   if (Field(t, obj + c.offArmor, "armor", armor)) {
@@ -50,6 +69,9 @@ bool DumpPlayer(const Target& t, Addr obj, const Config& c) {
     std::printf("    pos(xyz) @ %s -> FALLO: %s\n", H(t, obj + c.offPos).c_str(), WhyFailed(t, obj + c.offPos, rp).c_str());
     ok = false;
   }
+
+  if (!DumpAngle(t, obj, c.offYaw,   "yaw",   "[0, 360]",       0.0, 360.0, c.precision)) ok = false;
+  if (!DumpAngle(t, obj, c.offPitch, "pitch", "[-90, 90]",   -90.0,   90.0, c.precision)) ok = false;
 
   char name[17] = {};
   ReadResult rn = ReadBytes(t, obj + c.offName, name, 16);

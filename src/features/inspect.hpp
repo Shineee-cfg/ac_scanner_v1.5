@@ -25,6 +25,8 @@ struct Config {
   std::int64_t offArmor  = 0xF0;
   std::int64_t offPos    = 0x28;   // 3 floats consecutivos (x, y, z)
   std::int64_t offName   = 0x205;  // char[16]
+  std::int64_t offYaw    = 0x34;   // AC 1.3.0.2: grados, [0, 360)
+  std::int64_t offPitch  = 0x38;   // AC 1.3.0.2: grados, [-90, 90]
   int maxEnts = 32;
 
   bool listRegions = false;

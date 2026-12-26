@@ -51,6 +51,7 @@ void PrintUsage(const char* exe) {
       "  --entlist <rva>           RVA del puntero al arreglo de entidades\n"
       "  --entcount <rva>          RVA del contador de entidades (int32)\n"
       "  --off-health <hex>  --off-armor <hex>  --off-pos <hex>  --off-name <hex>\n"
+      "  --off-yaw <hex>  --off-pitch <hex>\n"
       "  --max-ents <n>            máximo de entidades a mostrar (decimal, def 32)\n"
       "  --no-entities             no recorrer la lista de entidades\n"
       "  --inspect | --skip-inspect  fuerza / omite el volcado de localplayer+entitylist\n"
@@ -117,6 +118,8 @@ ParseOutcome ParseArgs(int argc, char** argv, Config& c) {
     else if (a == "--off-armor")   { if (!need(i, 1) || !num("--off-armor", argv[i + 1], 16, v)) return ParseOutcome::Error; c.offArmor = v; ++i; }
     else if (a == "--off-pos")     { if (!need(i, 1) || !num("--off-pos", argv[i + 1], 16, v)) return ParseOutcome::Error; c.offPos = v; ++i; }
     else if (a == "--off-name")    { if (!need(i, 1) || !num("--off-name", argv[i + 1], 16, v)) return ParseOutcome::Error; c.offName = v; ++i; }
+    else if (a == "--off-yaw")     { if (!need(i, 1) || !num("--off-yaw", argv[i + 1], 16, v)) return ParseOutcome::Error; c.offYaw = v; ++i; }
+    else if (a == "--off-pitch")   { if (!need(i, 1) || !num("--off-pitch", argv[i + 1], 16, v)) return ParseOutcome::Error; c.offPitch = v; ++i; }
     else if (a == "--max-ents")    { if (!need(i, 1) || !num("--max-ents", argv[i + 1], 10, v) || v < 0) return ParseOutcome::Error; c.maxEnts = static_cast<int>(v); ++i; }
     else if (a == "--max-results") { if (!need(i, 1) || !num("--max-results", argv[i + 1], 10, v) || v <= 0) return ParseOutcome::Error; c.maxResults = static_cast<std::size_t>(v); ++i; }
     else if (a == "--no-entities") c.noEntities = true;
