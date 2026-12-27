@@ -1,3 +1,3 @@
 #pragma once
 
-// Reservado para la información de versión. El binario aún no declara ninguna.
+inline constexpr const char* kVersion = "1.6";

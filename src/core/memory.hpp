@@ -20,6 +20,7 @@ struct ReadResult {
 };
 
 bool IsReadableProtect(DWORD p);
+bool IsExecProtect(DWORD p);
 const char* ProtStr(DWORD p);
 const char* TypeStr(DWORD ty);
 

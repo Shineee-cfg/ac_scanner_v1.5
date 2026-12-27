@@ -133,36 +133,24 @@ bool ValidateMatrixAt(const Target& t, Addr addr, const char* label, int precisi
 std::vector<MatCand> ScanViewMatrices(const Target& t, Addr lo, Addr hi, std::size_t maxResults,
                                              double tol, Addr& scannedOut, bool& truncated) {
   std::vector<MatCand> cands;
-  std::vector<std::uint8_t> buf(kChunk);
   Addr scanned = 0;
   truncated = false;
 
-  ForEachReadableRegion(t, lo, hi, [&](const MEMORY_BASIC_INFORMATION& mbi) {
-    const Addr rb = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
-    const Addr re = rb + mbi.RegionSize;
-    Addr cur = (std::max(rb, lo) + 3) & ~static_cast<Addr>(3);
-    const Addr end = std::min(re, hi);
-    while (cur + 64 <= end) {
-      std::size_t want = static_cast<std::size_t>(std::min<Addr>(kChunk, end - cur)) & ~static_cast<std::size_t>(3);
-      SIZE_T got = 0;
-      ReadProcessMemory(t.h, P(cur), buf.data(), want, &got);  // lectura parcial: se usan los `got` válidos
-      got &= ~static_cast<SIZE_T>(3);
-      scanned += got;
-      for (std::size_t i = 0; i + 64 <= got; i += 4) {
-        MatCand c;
-        std::memcpy(c.m, &buf[i], 64);
-        c.v = EvaluateMatrix(c.m, tol);
-        if (!c.v.pass()) continue;
-        c.addr = cur + i;
-        cands.push_back(c);
-        if (cands.size() >= maxResults) { truncated = true; return false; }
-      }
-      if (cur + want >= end) break;
-      // Solape de 60 bytes (15 floats) para no perder matrices que crucen el borde del bloque.
-      cur += (want > 60) ? (want - 60) : want;
-    }
-    return true;
-  });
+  // Ventanas de 64 bytes alineadas a 4; el solape de 63 evita perder las que cruzan dos bloques.
+  ForEachChunk(t, lo, hi, 63, false, scanned,
+               [&](std::uint64_t base, const std::uint8_t* buf, std::size_t got, std::size_t posLimit) {
+                 for (std::size_t i = static_cast<std::size_t>((4 - base % 4) % 4); i < posLimit && i + 64 <= got;
+                      i += 4) {
+                   MatCand c;
+                   std::memcpy(c.m, buf + i, 64);
+                   c.v = EvaluateMatrix(c.m, tol);
+                   if (!c.v.pass()) continue;
+                   c.addr = base + i;
+                   cands.push_back(c);
+                   if (cands.size() >= maxResults) { truncated = true; return false; }
+                 }
+                 return true;
+               });
   scannedOut = scanned;
   return cands;
 }

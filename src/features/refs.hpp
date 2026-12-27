@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/target.hpp"
+#include "core/walk.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +9,7 @@
 #include <string>
 #include <vector>
 
-struct Config;  // definido en features/inspect.hpp (lo usa RunRefQuery)
+struct Config;  // definido en features/config.hpp (lo usa RunRefQuery)
 
 // ============================================================================
 //  MÓDULO REFERENCIAS (raydamage) - parte 1: núcleo puro (sin Win32)
@@ -33,7 +34,6 @@ struct BytePattern {
 
 inline constexpr std::size_t kMaxPatternLen = 256;
 inline constexpr std::size_t kBranchOverlap = 5;  // 0F 8x rel32 ocupa 6 bytes -> solape de 5
-inline constexpr std::size_t kPageSize = 0x1000;  // granularidad con la que se salta una zona ilegible
 
 // Acepta "8B 45 ?? 50", "8B45??50" y "8B ? 50" ('?' o '??' = comodín de un byte).
 bool ParseHexPattern(const std::string& text, BytePattern& out, std::string& err);
@@ -45,17 +45,6 @@ bool PatternFromString(const std::string& s, bool wide, BytePattern& out, std::s
 BytePattern PatternFromAddr(std::uint64_t v, std::size_t ptrSize);
 
 bool MatchAt(const std::uint8_t* p, const BytePattern& pat);
-
-// ---- Recorrido por bloques con solape -------------------------------------
-// ReadFn devuelve los bytes realmente leídos (lectura parcial permitida).
-using ReadFn = std::function<std::size_t(std::uint64_t, void*, std::size_t)>;
-// El callback evalúa SOLO las posiciones i < posLimit de buf (con `got` bytes válidos).
-// Las posiciones restantes se reevalúan en el bloque siguiente gracias al solape, de modo
-// que no hay huecos ni duplicados. Devuelve false para detener el recorrido.
-using ChunkFn = std::function<bool(std::uint64_t base, const std::uint8_t* buf, std::size_t got, std::size_t posLimit)>;
-
-bool WalkChunks(std::uint64_t cur, std::uint64_t end, std::size_t chunk, std::size_t overlap, std::size_t page,
-                std::vector<std::uint8_t>& buf, const ReadFn& rd, std::uint64_t& scanned, const ChunkFn& cb);
 
 // ---- Búsqueda de patrón dentro de un buffer --------------------------------
 bool ScanBufPattern(const std::uint8_t* buf, std::size_t got, std::size_t posLimit, const BytePattern& pat,
@@ -141,11 +130,6 @@ struct RefReport {
 };
 
 Addr AddrMask(const Target& t);
-bool IsExecProtect(DWORD p);
-
-// Recorre las regiones legibles de [lo, hi) por bloques. execOnly limita a páginas ejecutables.
-void ForEachChunk(const Target& t, Addr lo, Addr hi, std::size_t overlap, bool execOnly, Addr& scanned,
-                  const ChunkFn& cb);
 std::vector<Addr> FindPattern(const Target& t, Addr lo, Addr hi, const BytePattern& pat, std::size_t maxResults,
                               Addr& scanned, bool& truncated);
 // Lee el contexto de un hallazgo. Ante fallo (total o parcial) guarda el motivo y NO aborta.

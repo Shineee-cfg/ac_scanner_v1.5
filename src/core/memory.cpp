@@ -12,6 +12,11 @@ bool IsReadableProtect(DWORD p) {
   return (p & readable) != 0;
 }
 
+bool IsExecProtect(DWORD p) {
+  if (p & (PAGE_GUARD | PAGE_NOACCESS)) return false;
+  return (p & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+
 const char* ProtStr(DWORD p) {
   if (p & PAGE_GUARD) return "GUARD";
   switch (p & 0xFF) {

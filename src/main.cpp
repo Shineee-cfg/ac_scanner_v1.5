@@ -1,6 +1,4 @@
 /*
- * CAMBIOS: división del main.cpp monolítico en módulos + 3 correcciones
- *
  * Capas: main -> cli, features, core, platform | cli -> features, core, platform
  *        features -> core, platform | core -> platform | platform -> Win32 + stdlib
  *
@@ -8,23 +6,21 @@
  *   platform/format         Hex, H, Off, Rel, ToWide, ToUtf8, Section
  *   core/target             P, Plausible, InitTargetInfo
  *   core/memory             ReadStatus, ReadResult, lectura y diagnóstico
- *   core/regions            ForEachReadableRegion, ListRegions, kChunk
+ *   core/walk               WalkChunks (recorrido por bloques, sin Win32)
+ *   core/regions            ForEachReadableRegion, ForEachChunk, ListRegions
  *   core/scan               ScanAligned
  *   core/ptrchain           DerefChain
  *   features/viewmatrix     evaluación, validación y búsqueda de matrices
  *   features/refs           referencias (--rd*) y RunRefQuery
- *   features/inspect        Config, DumpPlayer, InspectDefault, RunChain
+ *   features/config         Config
+ *   features/inspect        DumpPlayer, InspectDefault, RunChain
  *   features/scan_generic   RunScan
+ *   features/monitor        MonitorCfg, RunMonitor (--monitor*)
  *   cli/args                ParseNumber, ParseOffsetList, PrintUsage, ParseArgs
  *   main.cpp                RunViewMatrixValidate, main
  *
- * ScopedHandle, Target, InModule y Config están una capa más abajo de lo previsto
+ * ScopedHandle, Target e InModule están una capa más abajo de lo previsto
  * para que ninguna capa incluya cabeceras de una superior.
- *
- * Correcciones:
- *   1. FindXrefs ya no devuelve maxResults + 1 referencias (features/refs.cpp).
- *   2. --scan-f32 rechaza un valor no numérico (cli/args.cpp).
- *   3. --inspect junto con --skip-inspect es un error (cli/args.cpp).
  */
 
 /*
@@ -32,7 +28,7 @@
  *
  * Objetivo: diagnosticar y validar, en un entorno de prueba local de AssaultCube
  * (motor open-source), los punteros a `localplayer` y `entitylist` y localizar /
- * validar la matriz de vista (`view matrix`, 4x4 floats).
+ * validar la matriz de vista (`view matrix`, 4x4 floats). Historial: CHANGELOG.md.
  *
  * Módulo de referencias (`--rd*`): búsqueda/inspección, también SOLO LECTURA, de
  * referencias asociadas a `raydamage`: cadena (ASCII/UTF-16), patrón de bytes con
@@ -61,11 +57,13 @@
 #include "core/regions.hpp"
 #include "core/target.hpp"
 #include "features/inspect.hpp"
+#include "features/monitor.hpp"
 #include "features/refs.hpp"
 #include "features/scan_generic.hpp"
 #include "features/viewmatrix.hpp"
 #include "platform/format.hpp"
 #include "platform/process.hpp"
+#include "version.hpp"
 
 // Valida todas las matrices indicadas con --vm / --vm-addr.
 static int RunViewMatrixValidate(const Target& t, const Config& c) {
@@ -92,11 +90,13 @@ int main(int argc, char** argv) {
   Config cfg;
   switch (ParseArgs(argc, argv, cfg)) {
     case ParseOutcome::Help:  PrintUsage(argv[0]); return 0;
-    case ParseOutcome::Error: PrintUsage(argv[0]); return 2;
+    // Sin volcar toda la ayuda: taparía el mensaje de error.
+    case ParseOutcome::Error: std::fprintf(stderr, "Usa --help para ver las opciones.\n"); return 2;
+    case ParseOutcome::Version: std::printf("ac_mem_scanner %s\n", kVersion); return 0;
     case ParseOutcome::Run:   break;
   }
 
-  std::printf("ac_mem_scanner - modo SOLO LECTURA (sin WriteProcessMemory / hooks / inyección)\n");
+  std::printf("ac_mem_scanner %s - modo SOLO LECTURA (sin WriteProcessMemory / hooks / inyección)\n", kVersion);
 
   // 1) PID por nombre ------------------------------------------------------
   const std::wstring wname = ToWide(cfg.procName);
@@ -130,12 +130,12 @@ int main(int argc, char** argv) {
               static_cast<int>(t.ptrSize * 8), H(t, t.minAddr).c_str(), H(t, t.maxAddr).c_str());
 
   // 4) Modos ---------------------------------------------------------------
-  // Los modos "autónomos" (regions / chain / scan / vm-scan) sustituyen al volcado
+  // Los modos "autónomos" (regions / chain / scan / vm-scan / rd / monitor) sustituyen al volcado
   // por defecto de localplayer+entitylist, salvo que se pida --inspect.
   // --vm / --vm-addr se AÑADEN al volcado por defecto (integración), salvo --skip-inspect.
   int rc = 0;
   const bool standalone = cfg.listRegions || cfg.haveChain || cfg.scan != Config::Scan::None || cfg.vmScan ||
-                          cfg.rd.enabled;
+                          cfg.rd.enabled || cfg.monitor.enabled;
   const bool runInspect = !cfg.skipInspect && (cfg.forceInspect || !standalone);
   const bool runVmValidate = !cfg.vmRvas.empty() || !cfg.vmAddrs.empty();
 
@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
                                         cfg.vmDiffMs, cfg.precision));
   }
   if (cfg.rd.enabled)  rc = std::max(rc, RunRefQuery(t, cfg));
+  if (cfg.monitor.enabled) rc = std::max(rc, RunMonitor(t, cfg));
   if (cfg.haveChain)   rc = std::max(rc, RunChain(t, cfg));
   if (cfg.scan != Config::Scan::None) rc = std::max(rc, RunScan(t, cfg));
 

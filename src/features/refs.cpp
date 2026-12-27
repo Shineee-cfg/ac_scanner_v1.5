@@ -10,7 +10,7 @@
 
 #include "core/memory.hpp"
 #include "core/regions.hpp"
-#include "features/inspect.hpp"
+#include "features/config.hpp"
 #include "platform/format.hpp"
 
 // BEGIN_REF_PURE
@@ -82,28 +82,6 @@ BytePattern PatternFromAddr(std::uint64_t v, std::size_t ptrSize) {
 bool MatchAt(const std::uint8_t* p, const BytePattern& pat) {
   for (std::size_t i = 0; i < pat.bytes.size(); ++i) {
     if ((p[i] ^ pat.bytes[i]) & pat.mask[i]) return false;
-  }
-  return true;
-}
-
-bool WalkChunks(std::uint64_t cur, std::uint64_t end, std::size_t chunk, std::size_t overlap, std::size_t page,
-                       std::vector<std::uint8_t>& buf, const ReadFn& rd, std::uint64_t& scanned, const ChunkFn& cb) {
-  if (buf.size() < chunk) buf.resize(chunk);
-  while (cur < end) {
-    const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(chunk, end - cur));
-    const std::size_t got = std::min(rd(cur, buf.data(), want), want);
-    const bool last = (cur + want >= end);
-    std::size_t posLimit = got;
-    std::size_t advance = want;
-    if (got < want) {  // lectura parcial/fallida: se evalúa lo leído y se salta la zona ilegible por páginas
-      advance = got > 0 ? got : std::min<std::uint64_t>(want, page - (cur % page));
-    } else if (!last && want > overlap) {  // bloque completo y quedan más: se solapa
-      posLimit = got - overlap;
-      advance = want - overlap;
-    }
-    scanned += std::min(got, advance);
-    if (got > 0 && !cb(cur, buf.data(), got, posLimit)) return false;
-    cur += advance;
   }
   return true;
 }
@@ -193,29 +171,6 @@ const char* PrologueHint(const std::uint8_t* b, std::size_t n, std::size_t ptrSi
 
 Addr AddrMask(const Target& t) { return t.ptrSize == 4 ? 0xFFFFFFFFull : ~static_cast<Addr>(0); }
 
-bool IsExecProtect(DWORD p) {
-  if (p & (PAGE_GUARD | PAGE_NOACCESS)) return false;
-  return (p & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
-}
-
-// Recorre las regiones legibles de [lo, hi) por bloques. execOnly limita a páginas ejecutables.
-void ForEachChunk(const Target& t, Addr lo, Addr hi, std::size_t overlap, bool execOnly, Addr& scanned,
-                         const ChunkFn& cb) {
-  std::vector<std::uint8_t> buf(kChunk);
-  const ReadFn rd = [&](std::uint64_t a, void* out, std::size_t n) -> std::size_t {
-    SIZE_T got = 0;
-    ReadProcessMemory(t.h, P(a), out, n, &got);  // parcial tolerado: se usan los `got` bytes válidos
-    return static_cast<std::size_t>(got);
-  };
-  ForEachReadableRegion(t, lo, hi, [&](const MEMORY_BASIC_INFORMATION& mbi) {
-    if (execOnly && !IsExecProtect(mbi.Protect)) return true;
-    const Addr rb = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
-    const Addr cur = std::max(rb, lo);
-    const Addr end = std::min<Addr>(rb + mbi.RegionSize, hi);
-    return WalkChunks(cur, end, kChunk, overlap, kPageSize, buf, rd, scanned, cb);
-  });
-}
-
 std::vector<Addr> FindPattern(const Target& t, Addr lo, Addr hi, const BytePattern& pat, std::size_t maxResults,
                                      Addr& scanned, bool& truncated) {
   std::vector<Addr> hits;
@@ -267,38 +222,36 @@ XrefResult FindXrefs(const Target& t, Addr target, Addr lo, Addr hi, std::size_t
   }
   xr.truncated = trunc;
 
+  // Añade una referencia respetando el cupo; devuelve false cuando ya no caben más. Se comprueba
+  // antes de insertar porque la pasada de punteros absolutos puede haberlo llenado.
+  const auto push = [&](RefKind kind, Addr at) {
+    if (xr.hits.size() < maxResults) {
+      RefFinding f;
+      f.kind = kind;
+      f.addr = at;
+      f.target = target;
+      xr.hits.push_back(f);
+    } else {
+      xr.truncated = true;
+      return false;
+    }
+    if (xr.hits.size() >= maxResults) { xr.truncated = true; return false; }
+    return true;
+  };
+
   const Addr mask = AddrMask(t);
   const bool rip = (t.ptrSize == 8);
   ForEachChunk(t, lo, hi, kBranchOverlap, true, xr.scanned,
                [&](std::uint64_t base, const std::uint8_t* buf, std::size_t got, std::size_t posLimit) {
                  bool cont = ScanBufRel(buf, got, posLimit, base, target, mask, [&](const BranchHit& h) {
-                   RefFinding f;
-                   f.kind = h.kind == BranchKind::Call ? RefKind::CallRel
-                                                        : (h.kind == BranchKind::Jmp ? RefKind::JmpRel : RefKind::JccRel);
-                   f.addr = h.at;
-                   f.target = target;
-                   // Comprobar ANTES de insertar: la pasada de punteros absolutos puede haber llenado
-                   // ya el cupo, y comprobar solo después dejaba maxResults + 1 entradas.
-                   if (xr.hits.size() >= maxResults) { xr.truncated = true; return false; }
-                   xr.hits.push_back(f);
-                   // Cortar también al llenar el cupo conserva el aviso "(tope alcanzado)" de siempre.
-                   if (xr.hits.size() >= maxResults) { xr.truncated = true; return false; }
-                   return true;
+                   return push(h.kind == BranchKind::Call ? RefKind::CallRel
+                               : h.kind == BranchKind::Jmp ? RefKind::JmpRel
+                                                           : RefKind::JccRel,
+                               h.at);
                  });
                  if (cont && rip) {
-                   cont = ScanBufRipRel(buf, got, posLimit, base, target, [&](std::uint64_t a) {
-                     RefFinding f;
-                     f.kind = RefKind::RipRel;
-                     f.addr = a;
-                     f.target = target;
-                     // Comprobar ANTES de insertar: la pasada de punteros absolutos puede haber llenado
-                     // ya el cupo, y comprobar solo después dejaba maxResults + 1 entradas.
-                     if (xr.hits.size() >= maxResults) { xr.truncated = true; return false; }
-                     xr.hits.push_back(f);
-                     // Cortar también al llenar el cupo conserva el aviso "(tope alcanzado)" de siempre.
-                     if (xr.hits.size() >= maxResults) { xr.truncated = true; return false; }
-                     return true;
-                   });
+                   cont = ScanBufRipRel(buf, got, posLimit, base, target,
+                                        [&](std::uint64_t a) { return push(RefKind::RipRel, a); });
                  }
                  return cont;
                });

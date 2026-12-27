@@ -15,6 +15,7 @@ add_library(ac_core STATIC
   src/platform/process.cpp
   src/platform/format.cpp
   src/core/target.cpp
+  src/core/walk.cpp
   src/core/memory.cpp
   src/core/regions.cpp
   src/core/scan.cpp
@@ -23,6 +24,7 @@ add_library(ac_core STATIC
   src/features/refs.cpp
   src/features/inspect.cpp
   src/features/scan_generic.cpp
+  src/features/monitor.cpp
 )
 target_include_directories(ac_core PUBLIC src)
 
@@ -42,4 +44,17 @@ endforeach()
 
 if(MINGW)
   target_link_options(ac_mem_scanner PRIVATE -static)
+endif()
+
+# Pruebas de la lógica que no necesita un proceso objetivo:
+#   cmake -S . -B build -DAC_BUILD_TESTS=ON && cmake --build build && ctest --test-dir build
+option(AC_BUILD_TESTS "Compilar las pruebas" OFF)
+if(AC_BUILD_TESTS)
+  enable_testing()
+  add_executable(ac_tests tests/test_core.cpp src/cli/args.cpp)
+  target_link_libraries(ac_tests PRIVATE ac_core)
+  if(MINGW)
+    target_link_options(ac_tests PRIVATE -static)
+  endif()
+  add_test(NAME core COMMAND ac_tests)
 endif()
